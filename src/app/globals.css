@@ -795,11 +795,15 @@ button.tour-spotlight:hover { background: #6ce4d422; }
 }
 .open-radio:hover:not(:disabled) { border-color: var(--teal); background: #214044; }
 @container dashboard-display (max-width: 24rem) {
+  /* Narrow dashboards move the star to the station panel's top corner, inside its border. */
   .dashboard-actions .favorite-button {
     position: absolute;
-    inset-inline-end: 0;
-    bottom: calc(100% + .25rem);
-    background: #101823;
+    inset-block-start: .2rem;
+    inset-inline-end: .2rem;
+    width: 2rem;
+    height: 2rem;
+    min-width: 0;
+    min-height: 0;
   }
 }
 @container dashboard-display (max-width: 21rem) {
