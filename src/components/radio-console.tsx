@@ -3,7 +3,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   AudioLines, ChevronLeft, ChevronRight, CircleHelp, Copy, ListMusic, LockKeyhole, Pencil,
-  Pause, Play, Plus, Radio, RadioTower, Share2, Star, Trash2, X,
+  Pause, Play, Plus, Power, Radio, RadioTower, Share2, Star, Trash2, X,
 } from "lucide-react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useScreenTransition } from "@/hooks/use-screen-transition";
@@ -13,7 +13,7 @@ import { projectAuthor } from "@/lib/project-author";
 import { DEFAULT_KEY, PROVIDERS, favoriteStationKey, nextAutomaticStation, shareHref, stationKey, stationProfile, stationWindowStart } from "@/lib/stations";
 import type { Provider, Station } from "@/types/station";
 import { CarSceneLayer } from "./car-scene-layer";
-import { RadioPlayer } from "./radio-player";
+import { RadioPlayer, type PlayerControl } from "./radio-player";
 import { RadioTour } from "./radio-tour";
 import type { SpotifyTuner } from "./spotify-embed";
 import { StationDialog } from "./station-dialog";
@@ -116,6 +116,27 @@ export function RadioConsole() {
   const collectionTrigger = useRef<"header" | "dial">("header");
   const stationHeading = useRef<HTMLHeadingElement>(null);
   const spotifyTuner = useRef<SpotifyTuner>(null);
+  const youtubeControl = useRef<PlayerControl>(null);
+  // The car waits with the engine off until the listener starts it; starting also asks the player to play.
+  // If the browser blocks playback from the page, the player is highlighted so its own Play button is easy to find.
+  const [engineOn, setEngineOn] = useState(false);
+  // Browsers only let a click start audio for a few seconds, so the start button waits for the player.
+  const [playerReady, setPlayerReady] = useState(false);
+  const markPlayerReady = useCallback(() => setPlayerReady(true), []);
+  const [playHint, setPlayHint] = useState(false);
+  const playHintTimer = useRef<number | undefined>(undefined);
+  const markPlaybackStarted = useCallback(() => {
+    window.clearTimeout(playHintTimer.current);
+    setEngineOn(true);
+    setPlayHint(false);
+  }, []);
+  useEffect(() => () => window.clearTimeout(playHintTimer.current), []);
+  // Never strand the listener behind a player that does not load: allow starting anyway after a while.
+  useEffect(() => {
+    if (!canDrive || playerReady) return;
+    const timer = window.setTimeout(() => setPlayerReady(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [canDrive, playerReady]);
   const wheel = useRef<HTMLDivElement>(null);
   const focusTunedStation = useRef(false);
   const collectionHeading = useRef<HTMLHeadingElement>(null);
@@ -130,7 +151,7 @@ export function RadioConsole() {
   const tabHidden = useSyncExternalStore(subscribeVisibility, () => document.hidden, () => false);
   const transition = useScreenTransition(canDrive ? view : null, consolePanel);
   // Keep the landscape moving behind the radio while the scene is available and the tab is visible.
-  const sceneRunning = canDrive && !tabHidden && !scenePaused;
+  const sceneRunning = canDrive && engineOn && !tabHidden && !scenePaused;
   const updateSceneAvailability = useCallback((ready: boolean, pending: boolean) => {
     setCanDrive(ready);
     setScenePending(pending);
@@ -294,6 +315,23 @@ export function RadioConsole() {
     if (!canDrive) setView("radio");
   }
 
+  function startRadio() {
+    setPlayHint(false);
+    if (radio.active.provider === "spotify") spotifyTuner.current?.play();
+    else youtubeControl.current?.play();
+    window.clearTimeout(playHintTimer.current);
+    // Give a slow embed time to finish loading and honour the queued request before pointing at its Play button.
+    playHintTimer.current = window.setTimeout(() => setPlayHint(true), 6000);
+  }
+
+  // Before the first start on desktop, the cockpit is the only way in: the collection waits for the engine.
+  const stationsLocked = (scenePending && desktopView === "car") || (canDrive && view === "car" && !engineOn);
+
+  function startEngine() {
+    setEngineOn(true);
+    startRadio();
+  }
+
   function openRadio(target: "station" | "collection" = "station") {
     if (view === "radio") {
       (target === "collection" ? collectionHeading : stationHeading).current?.focus();
@@ -402,7 +440,8 @@ export function RadioConsole() {
           <button
             ref={collectionButton} type="button" className="header-link"
             aria-controls="station-collection" aria-expanded={view === "radio" && collectionOpen}
-            onClick={toggleCollection}
+            onClick={toggleCollection} disabled={stationsLocked}
+            title={stationsLocked ? "Arranca el auto para ver tus estaciones" : undefined}
           >
             <ListMusic size={17} aria-hidden="true" /> Mis estaciones
           </button>
@@ -425,7 +464,21 @@ export function RadioConsole() {
                 <span className="speedometer-readout" aria-hidden="true"><strong ref={speedReadout}>0</strong> km/h</span>
               </div>
             </div>
-            {canDrive && view === "car" && (
+            {canDrive && view === "car" && !engineOn && (
+              <div className="engine-start">
+                <button type="button" className="engine-button" onClick={startEngine}
+                  disabled={!radio.ready || !playerReady} aria-busy={!playerReady || undefined}
+                  aria-describedby="engine-hint">
+                  <span className="engine-ring" aria-hidden="true" />
+                  <Power size={34} strokeWidth={2.25} aria-hidden="true" />
+                  <span className="engine-label">{playerReady ? "Arrancar" : "Sintonizando"}</span>
+                </button>
+                <p id="engine-hint" className="engine-hint" aria-live="polite">
+                  {playerReady ? "Enciende el motor y la radio" : "Preparando la radio…"}
+                </p>
+              </div>
+            )}
+            {canDrive && view === "car" && engineOn && (
               <div className="scene-controls">
                 <label className="scene-speed">
                   Velocidad base <span aria-hidden="true">{speedKmh} km/h</span>
@@ -442,6 +495,12 @@ export function RadioConsole() {
               </div>
             )}
           </section>
+          {scenePending && desktopView === "car" && (
+            <div className="scene-loading" role="status">
+              <span className="scene-loading-ring" aria-hidden="true" />
+              <span>Calentando motor…</span>
+            </div>
+          )}
           {canDrive && view === "radio" && (
             <button
               type="button" className="radio-backdrop" tabIndex={-1}
@@ -611,10 +670,11 @@ export function RadioConsole() {
                 {view === "car" && favoriteButton}
               </div>
             </div>
-            <section ref={playerTray} className="tray" data-provider={radio.active.provider}>
+            <section ref={playerTray} className="tray" data-provider={radio.active.provider} data-play-hint={playHint || undefined}>
               {radio.ready
                 ? <RadioPlayer key={radio.active.provider === "spotify" ? "spotify" : activeKey}
                   station={radio.active} spotifyTuner={spotifyTuner} onUnplayable={reportUnplayable}
+                  youtubeControl={youtubeControl} onPlaybackStarted={markPlaybackStarted} onPlayerReady={markPlayerReady}
                   onSkip={view === "radio" ? skipUnplayable : undefined} />
                 : <div className="player-skeleton" aria-busy="true" aria-label="Cargando reproductor" />}
             </section>

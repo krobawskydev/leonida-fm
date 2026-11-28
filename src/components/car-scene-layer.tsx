@@ -14,6 +14,10 @@ function subscribeDesktop(callback: () => void) {
   return () => query.removeEventListener("change", callback);
 }
 
+function subscribeNothing() {
+  return () => {};
+}
+
 function hasWebGL() {
   try {
     const canvas = document.createElement("canvas");
@@ -30,6 +34,8 @@ export function CarSceneLayer({ playing, speedKmh, onSpeedChange, onReadyChange 
   onReadyChange: (ready: boolean, pending: boolean) => void;
 }) {
   const desktop = useSyncExternalStore(subscribeDesktop, () => window.matchMedia(DESKTOP).matches, () => false);
+  // The hydration pass reads the server snapshot (not desktop), so it must not report availability yet.
+  const hydrated = useSyncExternalStore(subscribeNothing, () => true, () => false);
   const [phase, setPhase] = useState<"idle" | "mounted" | "ready" | "lost" | "failed">("idle");
   const [overlayReady, setOverlayReady] = useState(false);
 
@@ -51,7 +57,9 @@ export function CarSceneLayer({ playing, speedKmh, onSpeedChange, onReadyChange 
 
   const sceneReady = desktop && phase === "ready" && overlayReady;
   const scenePending = desktop && (phase === "idle" || phase === "mounted" || (phase === "ready" && !overlayReady));
-  useEffect(() => { onReadyChange(sceneReady, scenePending); }, [sceneReady, scenePending, onReadyChange]);
+  useEffect(() => {
+    if (hydrated) onReadyChange(sceneReady, scenePending);
+  }, [hydrated, sceneReady, scenePending, onReadyChange]);
 
   const ready = useCallback(() => setPhase((p) => (p === "mounted" || p === "lost" ? "ready" : p)), []);
   const fail = useCallback(() => setPhase("failed"), []);

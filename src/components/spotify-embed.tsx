@@ -72,19 +72,25 @@ function playIfAllowed(controller: SpotifyController) {
 
 export interface SpotifyTuner {
   tune(playlistId: string): void;
+  play(): void;
 }
 
-export function SpotifyEmbed({ playlistId, title, tuner, onError }: {
+export function SpotifyEmbed({ playlistId, title, tuner, onError, onPlaybackStarted, onReady }: {
   playlistId: string;
   title: string;
   tuner?: Ref<SpotifyTuner>;
   onError: (message: string) => void;
+  onPlaybackStarted?: () => void;
+  /** Called once the embed can take play requests (or its plain fallback has loaded). */
+  onReady?: () => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const controller = useRef<SpotifyController | null>(null);
   const loadedPlaylist = useRef<string | null>(null);
   const hasPlayed = useRef(false);
   const retryAutoplay = useRef(false);
+  // A play request that arrived before the controller was ready; honoured on "ready".
+  const pendingPlay = useRef(false);
   const [fallback, setFallback] = useState(false);
 
   const loadPlaylist = useCallback((id: string, autoplay = false) => {
@@ -106,7 +112,15 @@ export function SpotifyEmbed({ playlistId, title, tuner, onError }: {
     if (retryAutoplay.current) playIfAllowed(player);
   }, []);
 
-  useImperativeHandle(tuner, () => ({ tune: (id) => loadPlaylist(id, true) }), [loadPlaylist]);
+  useImperativeHandle(tuner, () => ({
+    tune: (id) => loadPlaylist(id, true),
+    play: () => {
+      if (controller.current) playIfAllowed(controller.current);
+      else pendingPlay.current = true;
+    },
+  }), [loadPlaylist]);
+  const notifyPlayback = useEffectEvent(() => onPlaybackStarted?.());
+  const notifyReady = useEffectEvent(() => onReady?.());
 
   const initialize = useEffectEvent((api: SpotifyApi, placeholder: HTMLElement,
     onController: (player: SpotifyController, initialPlaylist: string) => void) => {
@@ -119,8 +133,9 @@ export function SpotifyEmbed({ playlistId, title, tuner, onError }: {
     const iframe = frame.current?.querySelector("iframe");
     if (iframe) iframe.title = title;
     loadPlaylist(playlistId);
-    if (retryAutoplay.current) {
+    if (retryAutoplay.current || pendingPlay.current) {
       retryAutoplay.current = false;
+      pendingPlay.current = false;
       playIfAllowed(player);
     }
   });
@@ -147,6 +162,7 @@ export function SpotifyEmbed({ playlistId, title, tuner, onError }: {
           if (!alive) return;
           hasPlayed.current = true;
           retryAutoplay.current = false;
+          notifyPlayback();
         });
         created.addListener("ready", () => {
           if (!alive) return;
@@ -156,6 +172,7 @@ export function SpotifyEmbed({ playlistId, title, tuner, onError }: {
             loadedPlaylist.current = initialPlaylist;
           }
           prepareEmbed(created);
+          notifyReady();
         });
       });
     }).catch(() => {
@@ -181,15 +198,16 @@ export function SpotifyEmbed({ playlistId, title, tuner, onError }: {
   }, [loadPlaylist, playlistId, title]);
 
   if (fallback) {
-    return <SpotifyFallback playlistId={playlistId} title={title} onError={onError} />;
+    return <SpotifyFallback playlistId={playlistId} title={title} onError={onError} onLoad={onReady} />;
   }
   return <div ref={frame} className="embed-frame embed-spotify" />;
 }
 
-function SpotifyFallback({ playlistId, title, onError }: {
+function SpotifyFallback({ playlistId, title, onError, onLoad }: {
   playlistId: string;
   title: string;
   onError: (message: string) => void;
+  onLoad?: () => void;
 }) {
   const timeout = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -202,7 +220,7 @@ function SpotifyFallback({ playlistId, title, onError }: {
       <iframe key={playlistId} title={title} src={`https://open.spotify.com/embed/playlist/${playlistId}`} height="352"
         allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
         allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
-        onLoad={() => { window.clearTimeout(timeout.current); onError(""); }}
+        onLoad={() => { window.clearTimeout(timeout.current); onError(""); onLoad?.(); }}
         onError={() => { window.clearTimeout(timeout.current); onError("No se pudo cargar el reproductor de Spotify."); }} />
     </div>
   );

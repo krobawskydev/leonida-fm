@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, type Ref } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { youtubeQueue } from "@/lib/station-presets";
 import { PROVIDERS, providerUrl } from "@/lib/stations";
@@ -19,11 +19,17 @@ interface YouTubePlayer {
   getPlaylist(): string[] | undefined;
   getPlaylistIndex(): number;
   playVideoAt(index: number): void;
+  playVideo(): void;
+}
+
+export interface PlayerControl {
+  play(): void;
 }
 
 interface YouTubeApi {
   Player: new (iframe: HTMLIFrameElement, config: {
     events: {
+      onReady: (event: { target: YouTubePlayer }) => void;
       onError: (event: { data: number; target: YouTubePlayer }) => void;
       onStateChange: (event: { data: number; target: YouTubePlayer }) => void;
     };
@@ -97,10 +103,26 @@ interface Props {
   /** Called when the station cannot play; returns the name of the next station, or null if none is left. */
   onUnplayable?: () => string | null;
   onSkip?: () => void;
+  /** Starts YouTube playback from the page; Spotify uses `spotifyTuner.play()`. */
+  youtubeControl?: Ref<PlayerControl>;
+  onPlaybackStarted?: () => void;
+  /** Called when the active provider's player can take play requests. */
+  onPlayerReady?: () => void;
 }
 
-export function RadioPlayer({ station, spotifyTuner, onUnplayable, onSkip }: Props) {
+export function RadioPlayer({ station, spotifyTuner, onUnplayable, onSkip, youtubeControl, onPlaybackStarted, onPlayerReady }: Props) {
   const frame = useRef<HTMLDivElement>(null);
+  const youtubePlayer = useRef<YouTubePlayer | null>(null);
+  // A play request that arrived before the YouTube player was ready; honoured in onReady.
+  const pendingPlay = useRef(false);
+  const notifyPlayback = useEffectEvent(() => onPlaybackStarted?.());
+  const notifyReady = useEffectEvent(() => onPlayerReady?.());
+  useImperativeHandle(youtubeControl, () => ({
+    play: () => {
+      if (!youtubePlayer.current) { pendingPlay.current = true; return; }
+      try { youtubePlayer.current.playVideo(); } catch { /* The embed's own Play button remains available. */ }
+    },
+  }), []);
   const [error, setError] = useState("");
   const [blocked, setBlocked] = useState(false);
   const [next, setNext] = useState<string | null>(null);
@@ -183,9 +205,18 @@ export function RadioPlayer({ station, spotifyTuner, onUnplayable, onSkip }: Pro
       if (!alive) return;
       player = new api.Player(iframe, {
         events: {
+          onReady: ({ target }) => {
+            if (!alive) return;
+            youtubePlayer.current = target;
+            notifyReady();
+            if (!pendingPlay.current) return;
+            pendingPlay.current = false;
+            try { target.playVideo(); } catch { /* The embed's own Play button remains available. */ }
+          },
           onError: ({ target, data }) => recover(target, data, true),
           onStateChange: ({ target, data }) => {
             if (!alive || terminalError || data !== YOUTUBE_PLAYING) return;
+            notifyPlayback();
             clearPlaylistRetry();
             const index = target.getPlaylistIndex?.();
             if (index !== undefined && index >= 0) visited.add(index);
@@ -202,6 +233,7 @@ export function RadioPlayer({ station, spotifyTuner, onUnplayable, onSkip }: Pro
       alive = false;
       window.clearTimeout(timeout);
       clearPlaylistRetry();
+      if (youtubePlayer.current === player) youtubePlayer.current = null;
       player?.destroy();
       iframe.remove();
     };
@@ -226,7 +258,8 @@ export function RadioPlayer({ station, spotifyTuner, onUnplayable, onSkip }: Pro
     <section className="player-section" aria-labelledby="player-heading">
       <h3 id="player-heading" className="sr-only">Reproductor de {platform}</h3>
       {provider === "spotify"
-        ? <SpotifyEmbed playlistId={playlistId} title={`${platform} · ${name}`} tuner={spotifyTuner} onError={setError} />
+        ? <SpotifyEmbed playlistId={playlistId} title={`${platform} · ${name}`} tuner={spotifyTuner} onError={setError}
+          onPlaybackStarted={onPlaybackStarted} onReady={onPlayerReady} />
         : <div ref={frame} className="embed-frame embed-youtube" hidden={blocked} />}
       {blocked && (
         <div className="embed-frame embed-blocked">
