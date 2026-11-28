@@ -56,3 +56,9 @@ Si Spotify solo ofrece una vista previa, inicia sesión en Spotify en el mismo n
 - `public/` contiene la imagen de la cabina, el arte nocturno y la tarjeta para redes.
 - `tests/` contiene las pruebas unitarias.
 - `docs/` contiene la [especificación](docs/SPEC.md), el [seguimiento de las estaciones](docs/STATIONS.md), las [referencias y créditos](docs/RESEARCH.md) y los [próximos pasos](docs/TASKS.md).
+
+## Licencia
+
+El código de Leonida FM se publica bajo la [licencia MIT](LICENSE).
+
+La licencia no cubre nombres, marcas ni música de terceros. Grand Theft Auto, los nombres de sus emisoras y Leonida pertenecen a sus titulares. Las canciones y playlists se reproducen desde Spotify y YouTube bajo sus propias condiciones.
